@@ -100,7 +100,7 @@ def build():
 
     report = {
         "generated": datetime.now().isoformat(timespec="seconds"),
-        "task": "Caco2_Wang",
+        "task": "Solubility_AqSolDB",
         "iterations": len(experiments),
         "kept": sum(1 for e in experiments if e["kept"] and e["status"] != "baseline"),
         "crashes": sum(1 for e in experiments

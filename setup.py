@@ -2,7 +2,7 @@
 
     uv run setup.py
 
-Downloads the TDC Caco2_Wang benchmark and writes the splits to disk as two
+Downloads the TDC benchmark named in TASK and writes the splits to disk as two
 separate trees:
 
     data/splits/seed{1..5}/train.csv   the agent's world
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from tdc.benchmark_group import admet_group
 
-TASK = "Caco2_Wang"
+TASK = "Solubility_AqSolDB"
 SEEDS = (1, 2, 3, 4, 5)
 
 SPLITS = Path("data/splits")

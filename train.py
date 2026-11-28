@@ -6,66 +6,14 @@ unfitted sklearn-style regressor. Everything else is in prepare.py.
 
 import numpy as np
 from rdkit import Chem, RDLogger
-from rdkit.Chem import Descriptors
+from rdkit.Chem import rdFingerprintGenerator
 from sklearn.ensemble import RandomForestRegressor
 
 import prepare
 
 RDLogger.DisableLog("rdApp.*")
 
-# A compact hand-picked set covering size, lipophilicity, polarity, H-bonding,
-# flexibility, shape and charge distribution.
-_selected = {
-    "MolWt", "MolLogP", "TPSA",
-    "NumHDonors", "NumHAcceptors",
-    "NumRotatableBonds", "FractionCSP3", "NumAromaticRings",
-    "qed", "HallKierAlpha",
-    "MinPartialCharge", "MinEStateIndex",
-    "BCUT2D_LOGPHI", "BCUT2D_LOGPLOW",
-}
-_descriptors = [fn for name, fn in Descriptors.descList if name in _selected]
-
-
-def _describe(mol, fn):
-    try:
-        return float(fn(mol))
-    except Exception:
-        return 0.0
-
-
-# Groups likely to be charged near physiological pH. Charge hinders passive
-# diffusion, and the whole-molecule descriptors do not encode it directly.
-_acid_patterns = [
-    Chem.MolFromSmarts(s) for s in (
-        "[CX3](=O)[OX2H1,OX1-]",                        # carboxylic acid
-        "[$([SX4](=O)(=O)[OX2H1,OX1-]),$([PX4](=O)[OX2H1,OX1-])]",  # S/P acids
-        "[$(c1nnn[nH]1),$(c1nn[nH]n1),$(c1nnn[n-]1),$(c1nn[n-]n1)]",  # tetrazole
-        "[SX4](=O)(=O)[NX3H1,NX2-][CX3]=O",             # acyl sulfonamide
-    )
-]
-_base_patterns = [
-    Chem.MolFromSmarts(s) for s in (
-        # aliphatic amine (not amide, aniline, enamine, hydrazine, etc.)
-        "[NX3;!$([N+]);!$(N-a);!$(N-C=C);!$(N-C#N);!$(N-[#7,#8,#16]);"
-        "!$(N-[#6,#15]=[O,S,N])]",
-        # amidine or guanidine, counted once per central carbon
-        "[$([CX3](=[NX2;!$(N-[#6,#16]=[O,S]);!$(N-C#N);!$(N-[#7,#8])])"
-        "[NX3;!$(N-[#6,#16]=[O,S]);!$(N-[#7,#8])])]",
-    )
-]
-# Quaternary or already protonated nitrogen, excluding N-oxides.
-_cation_pattern = Chem.MolFromSmarts("[$([NX4+]),$([nX3+]);!$([#7+]-[O-])]")
-_N_IONIZATION = 4
-
-
-def _ionization(mol):
-    """Acid and base counts, approximate net charge, zwitterion flag."""
-    acids = sum(len(mol.GetSubstructMatches(p)) for p in _acid_patterns)
-    bases = sum(len(mol.GetSubstructMatches(p)) for p in _base_patterns)
-    cations = len(mol.GetSubstructMatches(_cation_pattern))
-    positive = bases + cations
-    return [acids, bases, positive - acids,
-            float(acids > 0 and positive > 0)]
+_fpgen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
 
 
 def featurize(smiles):
@@ -74,14 +22,10 @@ def featurize(smiles):
     for smi in smiles:
         mol = Chem.MolFromSmiles(smi)
         rows.append(
-            np.zeros(len(_descriptors) + _N_IONIZATION) if mol is None
-            else np.array(
-                [_describe(mol, fn) for fn in _descriptors] + _ionization(mol)
-            )
+            np.zeros(2048, dtype=np.float32) if mol is None
+            else np.array(_fpgen.GetFingerprint(mol), dtype=np.float32)
         )
-    X = np.nan_to_num(np.vstack(rows), nan=0.0, posinf=1e10, neginf=-1e10)
-    # Guard against descriptor values too large for float32.
-    return np.clip(X, -1e10, 1e10).astype(np.float32)
+    return np.vstack(rows)
 
 
 def make_model(seed):
