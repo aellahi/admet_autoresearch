@@ -6,7 +6,7 @@ unfitted sklearn-style regressor. Everything else is in prepare.py.
 
 import numpy as np
 from rdkit import Chem, RDLogger
-from rdkit.Chem import rdFingerprintGenerator
+from rdkit.Chem import Crippen, Descriptors, Lipinski, rdFingerprintGenerator, rdMolDescriptors
 from sklearn.ensemble import RandomForestRegressor
 
 import prepare
@@ -15,16 +15,42 @@ RDLogger.DisableLog("rdApp.*")
 
 _fpgen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
 
+# Whole-molecule physicochemical properties, appended to the fingerprint bits.
+_descriptors = (
+    Crippen.MolLogP,
+    Crippen.MolMR,
+    Descriptors.MolWt,
+    rdMolDescriptors.CalcTPSA,
+    rdMolDescriptors.CalcLabuteASA,
+    Lipinski.NumHDonors,
+    Lipinski.NumHAcceptors,
+    Lipinski.NumRotatableBonds,
+    Lipinski.NumHeteroatoms,
+    Lipinski.HeavyAtomCount,
+    Lipinski.RingCount,
+    Lipinski.NumAromaticRings,
+    Lipinski.FractionCSP3,
+    Chem.GetFormalCharge,
+    # fraction of heavy atoms that are aromatic
+    lambda m: sum(a.GetIsAromatic() for a in m.GetAtoms()) / max(m.GetNumHeavyAtoms(), 1),
+    # number of disconnected fragments (salts, mixtures)
+    lambda m: len(Chem.GetMolFrags(m)),
+)
+
+_n_features = 2048 + len(_descriptors)
+
 
 def featurize(smiles):
     """list[str] -> (len(smiles), n_features) float32, finite, deterministic."""
     rows = []
     for smi in smiles:
         mol = Chem.MolFromSmiles(smi)
-        rows.append(
-            np.zeros(2048, dtype=np.float32) if mol is None
-            else np.array(_fpgen.GetFingerprint(mol), dtype=np.float32)
-        )
+        if mol is None:
+            rows.append(np.zeros(_n_features, dtype=np.float32))
+            continue
+        bits = np.array(_fpgen.GetFingerprint(mol), dtype=np.float32)
+        props = np.array([f(mol) for f in _descriptors], dtype=np.float32)
+        rows.append(np.concatenate([bits, np.nan_to_num(props, posinf=0.0, neginf=0.0)]))
     return np.vstack(rows)
 
 
