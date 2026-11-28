@@ -7,7 +7,7 @@ unfitted sklearn-style regressor. Everything else is in prepare.py.
 import numpy as np
 from rdkit import Chem, RDLogger
 from rdkit.Chem import Crippen, Descriptors, Lipinski, rdFingerprintGenerator, rdMolDescriptors
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor
 
 import prepare
 
@@ -55,7 +55,16 @@ def featurize(smiles):
 
 
 def make_model(seed):
-    return RandomForestRegressor(n_estimators=300, n_jobs=4, random_state=seed)
+    # Boosting on absolute error, the scored metric. Early stopping is off so
+    # every training row is used and the number of rounds is fixed.
+    return HistGradientBoostingRegressor(
+        loss="absolute_error",
+        learning_rate=0.05,
+        max_iter=1000,
+        max_leaf_nodes=63,
+        early_stopping=False,
+        random_state=seed,
+    )
 
 
 if __name__ == "__main__":
