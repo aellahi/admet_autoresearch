@@ -10,7 +10,7 @@ from rdkit.Chem import Crippen, Descriptors, Lipinski, rdFingerprintGenerator, r
 from sklearn.compose import make_column_transformer
 from sklearn.ensemble import HistGradientBoostingRegressor, VotingRegressor
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import QuantileTransformer, StandardScaler
 from sklearn.svm import SVR
 
 import prepare
@@ -41,7 +41,9 @@ _descriptors = (
     lambda m: len(Chem.GetMolFrags(m)),
 )
 
-_n_features = 2048 + len(_descriptors)
+_n_base = 2048 + len(_descriptors)
+# The full RDKit 2D set follows the base columns; only the third model reads it.
+_n_features = _n_base + len(Descriptors.descList)
 
 
 def featurize(smiles):
@@ -54,7 +56,15 @@ def featurize(smiles):
             continue
         bits = np.array(_fpgen.GetFingerprint(mol), dtype=np.float32)
         props = np.array([f(mol) for f in _descriptors], dtype=np.float32)
-        rows.append(np.concatenate([bits, np.nan_to_num(props, posinf=0.0, neginf=0.0)]))
+        # Clip in float64: some values (Ipc) would overflow a float32 cast.
+        full = np.array([f(mol) for _, f in Descriptors.descList], dtype=np.float64)
+        full = np.clip(np.nan_to_num(full, nan=0.0, posinf=0.0, neginf=0.0),
+                       -prepare.CLIP_TO, prepare.CLIP_TO)
+        rows.append(np.concatenate([
+            bits,
+            np.nan_to_num(props, posinf=0.0, neginf=0.0),
+            full.astype(np.float32),
+        ]))
     return np.vstack(rows)
 
 
@@ -74,13 +84,31 @@ def make_model(seed):
     # comparable with the 0/1 fingerprint bits, which pass through unscaled.
     kernel = make_pipeline(
         make_column_transformer(
-            (StandardScaler(), slice(2048, None)),
-            remainder="passthrough",
+            ("passthrough", slice(0, 2048)),
+            (StandardScaler(), slice(2048, _n_base)),
         ),
         SVR(kernel="rbf", C=5.0, gamma=0.02, epsilon=0.1, cache_size=1000),
     )
-    # Unweighted mean of the two predictions.
-    return VotingRegressor([("boosting", boosting), ("svr", kernel)])
+    # A second kernel model sees only the full descriptor set. Ranks mapped to
+    # [0, 1] (fitted on train only) keep huge values and outliers bounded.
+    descriptor_kernel = make_pipeline(
+        make_column_transformer(
+            (
+                QuantileTransformer(n_quantiles=1000, random_state=seed),
+                slice(_n_base, None),
+            ),
+        ),
+        SVR(kernel="rbf", C=5.0, gamma="scale", epsilon=0.1, cache_size=1000),
+    )
+    # Boosting keeps exactly the base columns it had before.
+    trees = make_pipeline(
+        make_column_transformer(("passthrough", slice(0, _n_base))),
+        boosting,
+    )
+    # Unweighted mean of the three predictions.
+    return VotingRegressor(
+        [("boosting", trees), ("svr", kernel), ("descriptor_svr", descriptor_kernel)]
+    )
 
 
 if __name__ == "__main__":
