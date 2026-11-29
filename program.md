@@ -69,7 +69,7 @@ your model, which is itself worth reading.
 
 4 cores, 8 GB RAM. Keep `n_jobs` at 4 or below.
 
-An iteration is abandoned and logged as a crash after 30 minutes, so cost
+An iteration is abandoned and logged as a crash after 90 minutes, so cost
 is a real constraint. Time is logged per phase, and **fitting now dominates**
 — roughly 700 seconds against 100 for featurising, across the five splits.
 About 7,000 training molecules go into each fit. Adding model capacity is

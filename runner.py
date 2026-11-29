@@ -56,7 +56,7 @@ SIMPLIFY_RATIO = 0.75
 MAX_SIMPLIFY_CHAIN = 3
 # Whole-iteration budget: the agent's thinking and the scoring share it.
 # Overrun is logged as a crash and the edit is reverted.
-ITERATION_SECONDS = 3600
+ITERATION_SECONDS = 5400
 
 RUNS_DIR = Path(".runs")
 LOG = RUNS_DIR / "log.tsv"
