@@ -7,7 +7,11 @@ unfitted sklearn-style regressor. Everything else is in prepare.py.
 import numpy as np
 from rdkit import Chem, RDLogger
 from rdkit.Chem import Crippen, Descriptors, Lipinski, rdFingerprintGenerator, rdMolDescriptors
-from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.compose import make_column_transformer
+from sklearn.ensemble import HistGradientBoostingRegressor, VotingRegressor
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVR
 
 import prepare
 
@@ -57,7 +61,7 @@ def featurize(smiles):
 def make_model(seed):
     # Boosting on absolute error, the scored metric. Early stopping is off so
     # every training row is used and the number of rounds is fixed.
-    return HistGradientBoostingRegressor(
+    boosting = HistGradientBoostingRegressor(
         loss="absolute_error",
         learning_rate=0.05,
         max_iter=1000,
@@ -65,6 +69,18 @@ def make_model(seed):
         early_stopping=False,
         random_state=seed,
     )
+    # A smooth kernel model errs differently from the trees. Descriptors are
+    # standardised (fitted on train only, inside the pipeline) so they are
+    # comparable with the 0/1 fingerprint bits, which pass through unscaled.
+    kernel = make_pipeline(
+        make_column_transformer(
+            (StandardScaler(), slice(2048, None)),
+            remainder="passthrough",
+        ),
+        SVR(kernel="rbf", C=5.0, gamma=0.02, epsilon=0.1, cache_size=1000),
+    )
+    # Unweighted mean of the two predictions.
+    return VotingRegressor([("boosting", boosting), ("svr", kernel)])
 
 
 if __name__ == "__main__":
