@@ -24,6 +24,13 @@ SEEDS = (1, 2, 3, 4, 5)
 # below refers to it.
 HOLDOUT_TEST = Path("data/holdout/test.csv")
 
+# The magnitude a featurizer should clip to, and the magnitude actually
+# rejected. They differ on purpose: float32 has 24 bits of mantissa, so
+# casting a value clipped to exactly CLIP_TO rounds it slightly UP, and a
+# guard set at CLIP_TO would reject a featurizer that did exactly as asked.
+CLIP_TO = 1e30
+GUARD = 1e32
+
 
 def _check(X, n_rows, label):
     if X.ndim != 2 or X.shape[0] != n_rows:
@@ -31,12 +38,12 @@ def _check(X, n_rows, label):
     if not np.isfinite(X).all():
         raise ValueError(f"{label}: contains NaN or inf")
     worst = int(np.abs(X).max(axis=0).argmax())
-    if abs(X[:, worst]).max() > 1e30:
+    if abs(X[:, worst]).max() > GUARD:
         raise ValueError(
             f"{label}: column {worst} of {X.shape[1]} reaches "
-            f"{abs(X[:, worst]).max():.3g}, above the 1e30 limit. Clip or drop "
-            f"it -- some RDKit descriptors (Ipc especially) grow "
-            f"exponentially with molecule size."
+            f"{abs(X[:, worst]).max():.3g}. Clip to {CLIP_TO:.0e} or drop it -- "
+            f"some RDKit descriptors (Ipc especially) grow exponentially with "
+            f"molecule size."
         )
 
 

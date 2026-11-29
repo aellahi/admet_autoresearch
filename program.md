@@ -19,6 +19,10 @@ random forest at `valid_mae` 1.419; the committed model is further along.
 SMILES, and be deterministic. `prepare.py` checks all three and the run
 fails if it does not.
 
+Clip any magnitude above **1e30**. A few RDKit descriptors — `Ipc` above
+all — grow exponentially with molecule size and will otherwise fail the
+check. Clipping to 1e30 is safe: the check rejects only above 1e32.
+
 Anything with fitted state — scaling, PCA, feature selection — must fit on
 train only. Fitting on the held-out split is leakage and invalidates the run.
 
