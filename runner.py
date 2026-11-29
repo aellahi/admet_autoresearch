@@ -299,7 +299,7 @@ def _append(path, header, row):
         fh.write("\t".join(str(c).replace("\t", " ") for c in row) + "\n")
 
 
-def _record(m, status, idea, hypothesis, outcome, s, agent_s):
+def _record(m, status, idea, hypothesis, outcome, s, agent_s, pair=None):
     commit = _git("rev-parse", "--short", "HEAD")
     train_mae = f"{m['train_mae']:.6f}" if m else "0.000000"
     valid_mae = f"{m['mae']:.6f}" if m else "0.000000"
@@ -309,7 +309,9 @@ def _record(m, status, idea, hypothesis, outcome, s, agent_s):
     best = s["best_valid_mae"]
 
     # The paired test against the incumbent, recorded whatever the verdict.
-    diff, p = _paired(m["scores"], s["best_scores"]) if m else (None, None)
+    # The caller computes it before the state is updated: on a keep the
+    # candidate becomes the incumbent, and a test against itself gives p=1.
+    diff, p = pair if pair else (None, None)
     diff_s = f"{diff:+.6f}" if diff is not None else ""
     p_s = f"{p:.4f}" if p is not None else ""
 
@@ -434,6 +436,8 @@ def main():
             signal.alarm(0)
 
         status = _verdict(m["scores"], m["n_features"], s)
+        # Measured now, while best_scores still holds the incumbent's.
+        pair = _paired(m["scores"], s["best_scores"])
         outcome = _outcome(status, m["scores"], m["mae"], m["n_features"], s)
 
         if status in ("keep", "simplify"):
@@ -456,7 +460,7 @@ def main():
             _git("checkout", "--", "train.py")
 
         print(f"    {outcome}")
-        _record(m, status, idea, hypothesis, outcome, s, agent_s)
+        _record(m, status, idea, hypothesis, outcome, s, agent_s, pair)
         _save_state(s)
         print(f"  {status.upper():8} valid_mae {m['mae']:.4f}  "
               f"train_mae {m['train_mae']:.4f}  "

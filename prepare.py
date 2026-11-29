@@ -30,8 +30,14 @@ def _check(X, n_rows, label):
         raise ValueError(f"{label}: expected ({n_rows}, n_features), got {X.shape}")
     if not np.isfinite(X).all():
         raise ValueError(f"{label}: contains NaN or inf")
-    if np.abs(X).max() > 1e30:
-        raise ValueError(f"{label}: values too large for float32")
+    worst = int(np.abs(X).max(axis=0).argmax())
+    if abs(X[:, worst]).max() > 1e30:
+        raise ValueError(
+            f"{label}: column {worst} of {X.shape[1]} reaches "
+            f"{abs(X[:, worst]).max():.3g}, above the 1e30 limit. Clip or drop "
+            f"it -- some RDKit descriptors (Ipc especially) grow "
+            f"exponentially with molecule size."
+        )
 
 
 def _peak_gb():

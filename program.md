@@ -4,8 +4,9 @@ You are one iteration of a search. Make **one** change to `train.py`, then stop.
 
 ## The task
 
-Predict Caco-2 cell permeability from a SMILES string. Lower `valid_mae` is
-better. The baseline is an ECFP4 fingerprint into a random forest.
+Predict aqueous solubility (log10 mol/L) from a SMILES string. Lower
+`valid_mae` is better. The campaign began from an ECFP4 fingerprint into a
+random forest at `valid_mae` 1.419; the committed model is further along.
 
 ## What you can change
 
@@ -45,8 +46,10 @@ failure, and build on what held.
 - both high → bias; richer features or more capacity
 - both low and close → suspect leakage, not success
 
-Your change is scored on **five validation splits**, each a different 91
-molecules. The best model has been scored on the same five. `runner.py`
+Your change is scored on **five validation splits**, each a different slice
+held out of the same 7,985-molecule pool — about 1,000 molecules for four of
+them and 2,940 for the fifth, so split five is both harder and noisier than
+the rest. The best model has been scored on the same five. `runner.py`
 compares the two sets with a **paired t-test** and applies the rule itself:
 
 - **significantly better** (p < 0.05) across the five splits → `keep`
@@ -66,10 +69,12 @@ your model, which is itself worth reading.
 
 4 cores, 8 GB RAM. Keep `n_jobs` at 4 or below.
 
-Nothing is killed for being slow, but time is logged per phase. Featurising
-currently costs far more than fitting — about 25 seconds against 2 — so a
-featurizer that calls something expensive per molecule will dominate the
-run. Worth knowing before you reach for a conformer generator.
+An iteration is abandoned and logged as a crash after 30 minutes, so cost
+is a real constraint. Time is logged per phase, and **fitting now dominates**
+— roughly 700 seconds against 100 for featurising, across the five splits.
+About 7,000 training molecules go into each fit. Adding model capacity is
+therefore far more expensive than adding features, and a featurizer that
+generates conformers per molecule would still be ruinous.
 
 ## When you are done
 
