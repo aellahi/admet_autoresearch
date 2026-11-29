@@ -15,6 +15,7 @@ from pathlib import Path
 RESULTS = Path("results.tsv")
 LOG = Path(".runs/log.tsv")
 AUDIT = Path.home() / ".cache" / "admet_autoresearch" / "audit.tsv"
+STATE = Path(".runs/state.json")
 OUT = Path(".runs/report.json")
 
 KEPT = {"keep", "simplify", "baseline"}
@@ -43,6 +44,14 @@ def _f(value, default=None):
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _state():
+    """What runner.py last recorded, including the limits it enforced."""
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
 
 
 def _ts(row):
@@ -155,7 +164,7 @@ def build():
         # TDC leaderboard best for this task, for scale on the chart only.
         "leaderboard_mae": 0.741,
         "total_seconds": sum(e["wall_s"] or e["work_s"] for e in experiments),
-        "time_limit_s": 5400,
+        "time_limit_s": _f(_state().get("time_limit"), None),
         "in_flight_s": _in_flight(log),
         "rows": len(experiments),
         "experiments": experiments,

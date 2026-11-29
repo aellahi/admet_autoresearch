@@ -73,10 +73,9 @@ your model, which is itself worth reading.
 
 4 cores, 8 GB RAM. Keep `n_jobs` at 4 or below.
 
-Scoring runs in a separate process that is **killed outright** after 90
-minutes, or if it passes 6 GB of resident memory. A killed run is logged as
-a crash and your change is reverted, whatever it might have scored. Neither
-limit is advisory.
+Scoring runs under a time and a memory budget and is **killed outright**
+when it passes either. A killed run is logged as a crash and your change is
+reverted, whatever it would have scored. Neither limit is advisory.
 
 Time is logged per phase, and **fitting dominates** — roughly 700 seconds
 against 100 for featurising, across the five splits, with about 7,000

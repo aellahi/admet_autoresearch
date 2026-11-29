@@ -68,6 +68,8 @@ LEDGER_ROWS = 40
 
 PROMPT = """Read program.md, then make ONE change to train.py.
 
+{limits}
+
 {ledger}
 
 You may edit train.py and nothing else. Do not run any command -- you have no
@@ -77,6 +79,17 @@ the outcome reaches the next iteration as a row in the ledger above.
 End your reply with exactly these two lines:
 IDEA: <at most twelve words naming the change>
 HYPOTHESIS: <one sentence: what you expect and what the scores would show if it holds>"""
+
+
+def _limits(time_limit, memory_limit):
+    """The enforced budget, stated by the process that enforces it, so the
+    agent is never told a number program.md has drifted away from."""
+    mem = f", or past {memory_limit:.0f} GB of memory" if memory_limit else ""
+    return (
+        f"Scoring is killed outright after {time_limit / 60:.0f} minutes{mem}. "
+        "A killed run is logged as a crash and your change is reverted, "
+        "whatever it would have scored."
+    )
 
 
 def _ledger():
@@ -205,7 +218,7 @@ def _kill_group(proc):
         pass
 
 
-def _spawn_agent(model, effort, iteration, budget):
+def _spawn_agent(model, effort, iteration, budget, memory_limit):
     """Let an agent edit train.py. Returns idea, hypothesis, seconds."""
     binary = _claude_bin()
     if not binary:
@@ -215,7 +228,7 @@ def _spawn_agent(model, effort, iteration, budget):
     t0 = time.time()
     try:
         result = subprocess.run(
-            [binary, "-p", PROMPT.format(ledger=_ledger()), "--settings",
+            [binary, "-p", PROMPT.format(limits=_limits(budget, memory_limit), ledger=_ledger()), "--settings",
              SETTINGS, "--model", model, "--effort", effort],
             capture_output=True, text=True, stdin=subprocess.DEVNULL,
             timeout=budget,
@@ -423,6 +436,11 @@ def main():
     args = ap.parse_args()
 
     s = _load_state()
+    # Recorded so the dashboard reports the limits that were actually
+    # enforced, rather than keeping a second copy of the numbers.
+    s["time_limit"] = args.time_limit
+    s["memory_limit"] = args.memory_limit
+    _save_state(s)
     if s["best_valid_mae"] is not None:
         print(f"resuming — best {s['best_valid_mae']:.6f} "
               f"({s['best_commit'] or 'commit unrecorded'}), "
@@ -455,7 +473,8 @@ def main():
             before = Path("train.py").read_text()
             try:
                 idea, hypothesis, agent_s = _spawn_agent(
-                    args.model, args.effort, i, args.time_limit
+                    args.model, args.effort, i, args.time_limit,
+                    args.memory_limit
                 )
                 failures = 0
             except Overran as exc:
