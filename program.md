@@ -73,12 +73,19 @@ your model, which is itself worth reading.
 
 4 cores, 8 GB RAM. Keep `n_jobs` at 4 or below.
 
-An iteration is abandoned and logged as a crash after 90 minutes, so cost
-is a real constraint. Time is logged per phase, and **fitting now dominates**
-— roughly 700 seconds against 100 for featurising, across the five splits.
-About 7,000 training molecules go into each fit. Adding model capacity is
-therefore far more expensive than adding features, and a featurizer that
-generates conformers per molecule would still be ruinous.
+Scoring runs in a separate process that is **killed outright** after 90
+minutes, or if it passes 6 GB of resident memory. A killed run is logged as
+a crash and your change is reverted, whatever it might have scored. Neither
+limit is advisory.
+
+Time is logged per phase, and **fitting dominates** — roughly 700 seconds
+against 100 for featurising, across the five splits, with about 7,000
+training molecules in each fit. Model capacity is therefore far more
+expensive than features. Kernel methods are the trap here: an SVR on this
+many molecules costs quadratic time to fit and keeps thousands of support
+vectors, so it is slow to predict as well. An ensemble of several such
+members, or a stacking meta-learner that refits every member on each of k
+folds, multiplies that cost by k and will be killed before it scores.
 
 ## When you are done
 

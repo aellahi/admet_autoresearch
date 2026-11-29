@@ -16,7 +16,6 @@ next iteration reads results.tsv.
 """
 
 import argparse
-import importlib
 import json
 import os
 import shutil
@@ -24,14 +23,12 @@ import signal
 import subprocess
 import sys
 import time
-import traceback
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 from scipy import stats
 
-import prepare
 import report
 
 # A change is kept when a paired t-test over the five splits says its
@@ -57,6 +54,9 @@ MAX_SIMPLIFY_CHAIN = 3
 # Whole-iteration budget: the agent's thinking and the scoring share it.
 # Overrun is logged as a crash and the edit is reverted.
 ITERATION_SECONDS = 5400
+# Resident memory the scoring child may use before it is killed. This machine
+# has 8 GB, and swapping costs far more time than the model can win back.
+SCORE_MEMORY_GB = 6.0
 
 RUNS_DIR = Path(".runs")
 LOG = RUNS_DIR / "log.tsv"
@@ -115,20 +115,94 @@ def _claude_bin():
     return str(bundles[-1]) if bundles else None
 
 
-class Overran(Exception):
-    """The iteration used its whole budget."""
+class Overran(BaseException):
+    """The iteration used its whole budget.
+
+    BaseException on purpose. As an Exception it was swallowed by any broad
+    `except Exception` between the raise and this module -- including the
+    one agents write around descriptor calls in train.py."""
 
 
 class AgentFailed(Exception):
     """The agent call came back as an error. One iteration lost, not the run."""
 
 
+class OverMemory(BaseException):
+    """Scoring grew past the memory the machine can spare."""
+
+
+class ScoreFailed(Exception):
+    """score.py exited non-zero. The change is at fault, not the harness."""
+
+
 # How many agent calls may fail back to back before the campaign gives up.
 MAX_CONSECUTIVE_FAILURES = 8
 
 
-def _alarm(signum, frame):
-    raise Overran("scoring ran past the iteration budget")
+def _group_rss_gb(pgid):
+    """Resident memory of the scoring process and its workers, in GB."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pgid=,rss="],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0.0
+    total = 0
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == str(pgid):
+            total += int(parts[1])
+    return total / 1024 ** 2
+
+
+def _run_scoring(budget, memory_gb):
+    """Score train.py in a child process, killed if it runs long or large.
+
+    Returns the metrics dict. Raises Overran, OverMemory or ScoreFailed.
+    """
+    out = RUNS_DIR / "score.json"
+    out.unlink(missing_ok=True)
+    proc = subprocess.Popen(
+        [sys.executable, "score.py", str(out)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        stdin=subprocess.DEVNULL,
+        # Its own process group, so the kill reaches joblib's workers too.
+        start_new_session=True,
+    )
+    started = time.time()
+    try:
+        while proc.poll() is None:
+            elapsed = time.time() - started
+            if elapsed > budget:
+                _kill_group(proc)
+                raise Overran(
+                    f"scoring passed the {budget:.0f}s budget and was killed")
+            used = _group_rss_gb(os.getpgid(proc.pid))
+            if memory_gb and used > memory_gb:
+                _kill_group(proc)
+                raise OverMemory(
+                    f"scoring reached {used:.1f} GB, past the "
+                    f"{memory_gb:.1f} GB limit, and was killed")
+            time.sleep(2)
+    finally:
+        if proc.poll() is None:
+            _kill_group(proc)
+    stderr = (proc.stderr.read() or "").strip() if proc.stderr else ""
+    if proc.returncode != 0 or not out.exists():
+        tail = stderr.splitlines()[-1] if stderr else f"exit {proc.returncode}"
+        raise ScoreFailed(tail)
+    return json.loads(out.read_text())
+
+
+def _kill_group(proc):
+    """SIGKILL the child and everything it started."""
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def _spawn_agent(model, effort, iteration, budget):
@@ -175,14 +249,6 @@ def _spawn_agent(model, effort, iteration, budget):
             idea = s.split("IDEA:", 1)[1].strip()[:90]
             break
     return idea, hypothesis, agent_seconds
-
-
-def _load_train():
-    """Re-import train.py, which changed on disk since the last iteration."""
-    sys.modules.pop("train", None)
-    importlib.invalidate_caches()
-    import train
-    return train
 
 
 DEFAULT_STATE = {
@@ -299,7 +365,8 @@ def _append(path, header, row):
         fh.write("\t".join(str(c).replace("\t", " ") for c in row) + "\n")
 
 
-def _record(m, status, idea, hypothesis, outcome, s, agent_s, pair=None):
+def _record(m, status, idea, hypothesis, outcome, s, agent_s, pair=None,
+            elapsed=None):
     commit = _git("rev-parse", "--short", "HEAD")
     train_mae = f"{m['train_mae']:.6f}" if m else "0.000000"
     valid_mae = f"{m['mae']:.6f}" if m else "0.000000"
@@ -336,7 +403,7 @@ def _record(m, status, idea, hypothesis, outcome, s, agent_s, pair=None):
          diff_s, p_s, s["keeps"], status,
          f"{agent_s:.1f}", f("featurize_seconds"), f("fit_seconds"),
          f("predict_seconds"), f("seconds"),
-         f"{agent_s + (m['seconds'] if m else 0):.1f}",
+         f"{elapsed if elapsed is not None else agent_s + (m['seconds'] if m else 0):.1f}",
          idea, hypothesis, outcome],
     )
 
@@ -345,6 +412,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--iterations", type=int, default=10)
     ap.add_argument("--no-agent", action="store_true")
+    ap.add_argument("--memory-limit", type=float, default=SCORE_MEMORY_GB,
+                    help="GB of resident memory before scoring is killed; "
+                         "0 disables the check")
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--effort", default="high",
                     choices=["low", "medium", "high", "xhigh", "max"])
@@ -362,8 +432,7 @@ def main():
         # Score train.py as it stands before any agent touches it, so the
         # bar is the baseline rather than whatever the first agent wrote.
         print("no state — scoring the baseline first", flush=True)
-        train = _load_train()
-        m = prepare.run_validation(train.featurize, train.make_model)
+        m = _run_scoring(args.time_limit, args.memory_limit)
         s.update(best_valid_mae=m["mae"], best_scores=m["scores"],
                  best_commit=_git("rev-parse", "--short", "HEAD"),
                  current_valid_mae=m["mae"], current_scores=m["scores"],
@@ -417,23 +486,24 @@ def main():
                 print(f"    expects: {hypothesis}")
 
         # Everything below here runs with the agent gone. Whatever is left
-        # of the iteration's budget is the scoring's to use.
+        # of the iteration's budget is the scoring's to use, enforced by
+        # killing the child rather than by asking it to stop.
         remaining = max(1, int(args.time_limit - (time.time() - started)))
-        signal.signal(signal.SIGALRM, _alarm)
-        signal.alarm(remaining)
         try:
-            train = _load_train()
-            m = prepare.run_validation(train.featurize, train.make_model)
-        except Exception as exc:
-            traceback.print_exc()
+            m = _run_scoring(remaining, args.memory_limit)
+        except (Overran, OverMemory) as exc:
+            _git("checkout", "--", "train.py")
+            _record(None, "crash", idea, hypothesis, str(exc), s, agent_s,
+                    elapsed=time.time() - started)
+            print(f"  KILLED -- {exc}; reverted")
+            continue
+        except ScoreFailed as exc:
             _git("checkout", "--", "train.py")
             _record(None, "crash", idea, hypothesis,
-                    f"raised {type(exc).__name__}: {str(exc)[:120]}",
-                    s, agent_s)
-            print("  CRASH -- reverted")
+                    f"scoring failed: {str(exc)[:120]}", s, agent_s,
+                    elapsed=time.time() - started)
+            print(f"  CRASH -- {exc}; reverted")
             continue
-        finally:
-            signal.alarm(0)
 
         status = _verdict(m["scores"], m["n_features"], s)
         # Measured now, while best_scores still holds the incumbent's.
