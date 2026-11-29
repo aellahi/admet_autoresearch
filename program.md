@@ -15,6 +15,13 @@ random forest at `valid_mae` 1.419; the committed model is further along.
 - `featurize(smiles) -> (n, d) float32` — any RDKit representation
 - `make_model(seed)` — any scikit-learn compatible regressor
 
+Installed: `rdkit`, `scikit-learn`, `scipy`, `numpy`, `pandas`,
+`umap-learn`. There is **no** torch, xgboost, lightgbm or chemprop, and no
+network to fetch one — importing something that is not here costs the whole
+iteration. Published leaderboard scores on this task come from pretrained
+graph networks you cannot reach; judge yourself against the ledger, not
+against them.
+
 `featurize()` must return one finite row per input, handle unparseable
 SMILES, and be deterministic. `prepare.py` checks all three and the run
 fails if it does not.
@@ -41,8 +48,24 @@ The ledger of every experiment so far is in your prompt. Each row carries the
 the `status`, and an `outcome` saying why that verdict followed.
 
 Read it before deciding. Compare each hypothesis against its outcome — a
-prediction that missed tells you more than one that landed. Do not repeat a
-failure, and build on what held.
+prediction that missed tells you more than one that landed, and do not
+repeat a failure.
+
+**A new idea is not a new number.** Adjusting an ensemble weight, a learning
+rate or a tree count is a tweak. Changing what a molecule is turned into, or
+what kind of model reads it, is an experiment. Several discards in a row
+with `p_value` above 0.3 means the tweaks are not landing and the search has
+stalled where it stands — then change the representation or the model class,
+not the weights.
+
+Ground the ledger may not have covered: atom-pair and topological-torsion
+fingerprints, MACCS keys, Avalon, Gobbi pharmacophore features, counts
+rather than bits, or a different radius; kernel ridge, Gaussian processes,
+k-nearest neighbours on Tanimoto distance, PLS, ExtraTrees; feature
+selection or decorrelation before fitting; randomized-SMILES augmentation of
+the training rows; a target transform. Read the ledger to see which of these
+has already been tried, and with what result — this is a reminder that the
+space is wider than the current model, not a list to work through.
 
 `train_mae` is a diagnostic, never a target:
 
