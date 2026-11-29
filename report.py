@@ -50,7 +50,7 @@ def build():
     ledger, log, audit = _rows(RESULTS), _rows(LOG), _rows(AUDIT)
 
     experiments, best, running = [], None, []
-    for i, r in enumerate(ledger, start=1):
+    for i, r in enumerate(ledger):
         status = r.get("status", "")
         valid = _f(r.get("valid_mae"))
         train = _f(r.get("train_mae"))
@@ -61,9 +61,9 @@ def build():
         if status in KEPT and valid is not None:
             best = valid if best is None else min(best, valid)
         running.append(best)
-        timing = log[i - 1] if i - 1 < len(log) else {}
+        timing = log[i] if i < len(log) else {}
         experiments.append({
-            "n": i,
+            "n": i,  # 0 is the pre-campaign baseline
             "status": status,
             "kept": status in KEPT,
             "train_mae": train if scored else None,
@@ -105,7 +105,7 @@ def build():
     report = {
         "generated": datetime.now().isoformat(timespec="seconds"),
         "task": "Solubility_AqSolDB",
-        "iterations": len(experiments),
+        "iterations": sum(1 for e in experiments if e["n"] > 0),
         "planned": PLANNED,
         "kept": sum(1 for e in experiments if e["kept"] and e["status"] != "baseline"),
         "crashes": sum(1 for e in experiments
@@ -120,6 +120,7 @@ def build():
         # TDC leaderboard best for this task, for scale on the chart only.
         "leaderboard_mae": 0.741,
         "total_seconds": sum(e["iteration_s"] for e in experiments),
+        "rows": len(experiments),
         "experiments": experiments,
         "audits": audits,
     }
