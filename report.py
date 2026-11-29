@@ -19,6 +19,10 @@ OUT = Path(".runs/report.json")
 
 KEPT = {"keep", "simplify", "baseline"}
 
+# Total iterations the campaign is aiming for, so the chart can show how far
+# along it is rather than rescaling to whatever has finished.
+PLANNED = 100
+
 
 def _rows(path):
     if not path.exists():
@@ -102,6 +106,7 @@ def build():
         "generated": datetime.now().isoformat(timespec="seconds"),
         "task": "Solubility_AqSolDB",
         "iterations": len(experiments),
+        "planned": PLANNED,
         "kept": sum(1 for e in experiments if e["kept"] and e["status"] != "baseline"),
         "crashes": sum(1 for e in experiments
                        if e["status"] in ("crash", "api-error")),
@@ -112,8 +117,8 @@ def build():
         "best_features": next(
             (e["n_features"] for e in reversed(experiments) if e["kept"]), None
         ),
-        "leaderboard_mae": 0.28,
-        "noise_floor": 0.03,
+        # TDC leaderboard best for this task, for scale on the chart only.
+        "leaderboard_mae": 0.741,
         "total_seconds": sum(e["iteration_s"] for e in experiments),
         "experiments": experiments,
         "audits": audits,
