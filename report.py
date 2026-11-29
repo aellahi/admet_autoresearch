@@ -45,6 +45,35 @@ def _f(value, default=None):
         return default
 
 
+def _ts(row):
+    try:
+        return datetime.fromisoformat(row.get("timestamp", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _elapsed(log, i):
+    """Wall-clock seconds for ledger row i, from when the previous row was
+    written. The phase columns are zero on a crash, so they cannot be summed."""
+    if i >= len(log):
+        return None
+    here = _ts(log[i])
+    prev = _ts(log[i - 1]) if i > 0 else None
+    if here is None or prev is None:
+        return _f(log[i].get("iteration_s"), 0.0) or None
+    return max(0.0, (here - prev).total_seconds())
+
+
+def _in_flight(log):
+    """Seconds the unfinished iteration has been running, if one is."""
+    if not log:
+        return None
+    last = _ts(log[-1])
+    if last is None:
+        return None
+    return max(0.0, (datetime.now() - last).total_seconds())
+
+
 def build():
     """Read the ledger, write .runs/report.json, return it."""
     ledger, log, audit = _rows(RESULTS), _rows(LOG), _rows(AUDIT)
@@ -62,6 +91,7 @@ def build():
             best = valid if best is None else min(best, valid)
         running.append(best)
         timing = log[i] if i < len(log) else {}
+        wall = _elapsed(log, i)
         experiments.append({
             "n": i,  # 0 is the pre-campaign baseline
             "status": status,
@@ -78,6 +108,11 @@ def build():
             "fit_s": _f(timing.get("fit_s"), 0.0),
             "predict_s": _f(timing.get("predict_s"), 0.0),
             "iteration_s": _f(timing.get("iteration_s"), 0.0),
+            "wall_s": wall,
+            # The phases actually measured. Zero on a crash, and free of any
+            # time the campaign spent stopped, which wall_s can include.
+            "work_s": sum(_f(timing.get(k), 0.0) for k in
+                          ("agent_s", "featurize_s", "fit_s", "predict_s")),
         })
 
     audits = [{
@@ -119,7 +154,9 @@ def build():
         ),
         # TDC leaderboard best for this task, for scale on the chart only.
         "leaderboard_mae": 0.741,
-        "total_seconds": sum(e["iteration_s"] for e in experiments),
+        "total_seconds": sum(e["wall_s"] or e["work_s"] for e in experiments),
+        "time_limit_s": 5400,
+        "in_flight_s": _in_flight(log),
         "rows": len(experiments),
         "experiments": experiments,
         "audits": audits,
