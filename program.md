@@ -100,6 +100,19 @@ Scoring runs under a time and a memory budget and is **killed outright**
 when it passes either. A killed run is logged as a crash and your change is
 reverted, whatever it would have scored. Neither limit is advisory.
 
+**The committed model already spends most of the time budget**: its recent
+scored runs took between a third and two thirds of it, across the five
+splits. So a change that *adds* to the current model — another ensemble
+member, another kernel, another pass over the data — will very likely be
+killed before it scores, and the ledger will record a crash rather than
+whatever it was worth. Several consecutive crashes reading "passed the
+budget and was killed" mean exactly that.
+
+Prefer a change that holds cost flat or lowers it: **replace** a component
+rather than adding one, or change the representation the existing model
+reads. If you want to try an expensive method, take something out to pay for
+it.
+
 Time is logged per phase, and **fitting dominates** — roughly 700 seconds
 against 100 for featurising, across the five splits, with about 7,000
 training molecules in each fit. Model capacity is therefore far more
